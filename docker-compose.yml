@@ -1,0 +1,113 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: laravel-app
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./src:/app
+    ports:
+      - "8000:80"
+    networks:
+      - laravel
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      - APP_ENV=local
+      - APP_DEBUG=true
+      - DB_CONNECTION=mysql
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_DATABASE=laravel_db
+      - DB_USERNAME=laravel_user
+      - DB_PASSWORD=laravel_password
+    command: >
+      sh -c "
+      if [ ! -f artisan ]; then
+        echo '🚀 Laravel belum ada, install project...';
+        composer create-project laravel/laravel:^11.0 . --no-interaction --prefer-dist;
+        cp .env.example .env;
+        php artisan key:generate;
+      else
+        echo '✅ Laravel sudah ada, skip install';
+      fi &&
+
+      composer install --no-dev --optimize-autoloader --no-interaction &&
+      php artisan config:cache &&
+      php artisan route:cache &&
+      php artisan view:cache &&
+      php artisan migrate --force &&
+      frankenphp run --config /etc/caddy/Caddyfile
+      "
+
+
+  mysql:
+    image: mysql:8.0
+    container_name: laravel-mysql
+    restart: unless-stopped
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: root_password
+      MYSQL_DATABASE: laravel_db
+      MYSQL_USER: laravel_user
+      MYSQL_PASSWORD: laravel_password
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - laravel
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  phpmyadmin:
+    image: phpmyadmin:5.2-apache
+    container_name: laravel-phpmyadmin
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+      PMA_USER: laravel_user
+      PMA_PASSWORD: laravel_password
+    networks:
+      - laravel
+    depends_on:
+      mysql:
+        condition: service_healthy
+        
+  redis:
+    image: redis:latest
+    container_name: laravel-redis
+    restart: unless-stopped
+    networks:
+      - laravel
+
+  reverb:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: laravel-reverb
+    working_dir: /app
+    volumes:
+      - ./src:/app
+    depends_on:
+      - redis
+      - app
+    command: php artisan reverb:start
+    networks:
+      - laravel
+
+volumes:
+  mysql_data:
+    driver: local
+
+networks:
+  laravel:
+    driver: bridge
